@@ -1,14 +1,10 @@
+
 import streamlit as st
 import subprocess
 import tempfile
 import shutil
 import fitz
 from pathlib import Path
-
-
-# ==========================================
-# 1. 网站设置
-# ==========================================
 
 st.set_page_config(
     page_title="Christmas and Good Luck",
@@ -17,6 +13,10 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+# ======================================
+# 全局样式
+# ======================================
+
 st.markdown("""
 <style>
 #MainMenu {visibility:hidden;}
@@ -24,65 +24,60 @@ footer {visibility:hidden;}
 header {visibility:hidden;}
 
 .stApp {
-    background-color: #FAFCFA;
+    background: #FAF8F2;
 }
 
 .block-container {
-    max-width: 1200px;
+    max-width: 1250px;
     padding-top: 2rem;
-    padding-bottom: 2rem;
+    padding-bottom: 3rem;
 }
 
 .stButton > button {
-    height: 55px;
+    height: 52px;
     border-radius: 12px;
-    background-color: #A51F30;
+    border: 1px solid #A51F30;
+    background: #A51F30;
     color: white;
-    border: none;
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 600;
+    transition: all .25s ease;
 }
 
 .stButton > button:hover {
-    background-color: #7D1725;
+    background: #7D1725;
+    border-color: #7D1725;
     color: white;
+    transform: translateY(-2px);
 }
 </style>
 """, unsafe_allow_html=True)
 
 
-# ==========================================
-# 2. 原始Excel完整转换
-# ==========================================
+# ======================================
+# Excel重新计算和转换
+# ======================================
 
-@st.cache_data(show_spinner="正在读取原始Excel，请稍候...")
-def convert_excel_to_image(excel_bytes):
+def convert_excel(excel_bytes):
 
-    # 检查LibreOffice
     office = (
         shutil.which("libreoffice")
         or shutil.which("soffice")
     )
 
     if not office:
-        raise RuntimeError(
-            "没有找到LibreOffice，请检查 packages.txt"
-        )
+        raise RuntimeError("LibreOffice is not installed.")
 
     with tempfile.TemporaryDirectory() as temp:
 
-        temp_dir = Path(temp)
+        folder = Path(temp)
 
-        # 保存原始Excel副本
-        excel_file = temp_dir / "tree.xlsx"
-
+        excel_file = folder / "tree.xlsx"
         excel_file.write_bytes(excel_bytes)
 
-        # PDF输出路径
-        pdf_file = temp_dir / "tree.pdf"
+        pdf_file = folder / "tree.pdf"
 
-        # 独立运行配置，避免进程冲突
-        profile = temp_dir / "lo_profile"
+        profile = folder / "lo_profile"
 
         command = [
             office,
@@ -91,7 +86,7 @@ def convert_excel_to_image(excel_bytes):
             "--convert-to",
             'pdf:calc_pdf_Export:{"SinglePageSheets":{"type":"boolean","value":"true"}}',
             "--outdir",
-            str(temp_dir),
+            str(folder),
             str(excel_file)
         ]
 
@@ -103,83 +98,104 @@ def convert_excel_to_image(excel_bytes):
         )
 
         if not pdf_file.exists():
-
             raise RuntimeError(
-                "Excel转换失败：\n"
-                + result.stdout
-                + "\n"
-                + result.stderr
+                result.stderr or result.stdout or
+                "Excel conversion failed."
             )
 
-        # 读取PDF
-        document = fitz.open(str(pdf_file))
+        doc = fitz.open(str(pdf_file))
 
-        if document.page_count == 0:
-            raise RuntimeError("Excel没有生成有效页面")
+        if doc.page_count == 0:
+            raise RuntimeError("No worksheet page found.")
 
-        # 将完整工作表转换成高清图片
-        page = document[0]
+        page = doc[0]
 
-        matrix = fitz.Matrix(2.5, 2.5)
-
-        pixmap = page.get_pixmap(
-            matrix=matrix,
+        pix = page.get_pixmap(
+            matrix=fitz.Matrix(2.5, 2.5),
             alpha=False
         )
 
-        image_bytes = pixmap.tobytes("png")
+        image_bytes = pix.tobytes("png")
 
-        document.close()
+        doc.close()
 
         return image_bytes
 
 
-# ==========================================
-# 3. 页面状态
-# ==========================================
+# ======================================
+# 页面状态
+# ======================================
 
 if "page" not in st.session_state:
     st.session_state.page = "home"
 
 
-# ==========================================
-# 4. 首页
-# ==========================================
+# ======================================
+# 首页：Christmas and Good Luck
+# ======================================
 
 if st.session_state.page == "home":
 
     st.markdown("""
     <div style="
+        min-height:65vh;
+        display:flex;
+        flex-direction:column;
+        justify-content:center;
+        align-items:center;
         text-align:center;
-        padding:80px 10px 35px 10px;
+        padding:35px 10px;
+        background:
+        radial-gradient(circle at 15% 20%,
+        rgba(185,154,96,.10), transparent 30%),
+        radial-gradient(circle at 85% 80%,
+        rgba(65,105,75,.10), transparent 30%);
     ">
 
         <div style="
+            font-size:13px;
+            letter-spacing:5px;
+            color:#A58B5B;
+            margin-bottom:28px;
+        ">
+            ✦ CHRISTMAS 2026 ✦
+        </div>
+
+        <div style="
             font-family:Georgia,serif;
-            font-size:clamp(34px,6vw,60px);
+            font-size:clamp(34px,6vw,64px);
             font-weight:bold;
             color:#A51F30;
             letter-spacing:1px;
+            line-height:1.25;
         ">
             Christmas and Good Luck
         </div>
 
         <div style="
-            font-family:Georgia,serif;
-            font-size:17px;
-            color:#4F7958;
-            letter-spacing:4px;
-            margin-top:22px;
+            width:75px;
+            height:2px;
+            background:#B99A60;
+            margin:30px auto;
         ">
-            SEASON'S GREETINGS
         </div>
 
         <div style="
-            color:#929B91;
-            font-size:14px;
-            margin-top:15px;
+            font-family:Georgia,serif;
+            font-size:clamp(21px,3vw,30px);
+            color:#426B4C;
+            letter-spacing:2px;
         ">
-            Wishing You Joy, Happiness and Good Fortune
+            For James Xu 2026
+        </div>
+
+        <div style="
+            font-size:17px;
+            color:#B99A60;
+            margin-top:28px;
+            letter-spacing:8px;
+        ">
+            ✧  ✦  ✧
         </div>
 
     </div>
@@ -190,46 +206,53 @@ if st.session_state.page == "home":
     with center:
 
         if st.button(
-            "🎄 Christmas and Good Luck",
+            "🎄 Enter Christmas",
             use_container_width=True
         ):
             st.session_state.page = "tree"
             st.rerun()
 
 
-# ==========================================
-# 5. Excel原始内容页面
-# ==========================================
+# ======================================
+# 圣诞树：完整Excel视觉
+# ======================================
 
 elif st.session_state.page == "tree":
 
-    if st.button("← Back to Home"):
-        st.session_state.page = "home"
-        st.rerun()
+    left, center, right = st.columns([1, 2, 1])
+
+    with left:
+        if st.button("← Back"):
+            st.session_state.page = "home"
+            st.rerun()
+
+    with right:
+        if st.button("✨ Refresh / Recalculate"):
+            st.cache_data.clear()
+            st.rerun()
 
     excel_path = Path(__file__).parent / "tree.xlsx"
 
     if not excel_path.exists():
 
-        st.error("没有找到 tree.xlsx，请检查GitHub文件。")
+        st.error("tree.xlsx not found.")
 
     else:
 
         try:
 
-            excel_bytes = excel_path.read_bytes()
+            with st.spinner("Preparing your Christmas tree..."):
 
-            tree_image = convert_excel_to_image(
-                excel_bytes
-            )
+                image_bytes = convert_excel(
+                    excel_path.read_bytes()
+                )
 
-            # 直接显示Excel完整工作表
             st.image(
-                tree_image,
+                image_bytes,
                 use_container_width=True
             )
 
         except Exception as e:
 
-            st.error("Excel读取或转换失败")
+            st.error("Unable to render the Excel worksheet.")
             st.exception(e)
