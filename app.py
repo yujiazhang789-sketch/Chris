@@ -1,158 +1,278 @@
-import random
-import time
-import openpyxl
+
 import streamlit as st
-
-st.set_page_config(page_title="Christmas and good luck", layout="centered")
-
-if "entered" not in st.session_state:
-    st.session_state.entered = False
-
-
-@st.cache_data
-def load_tree_sheet(path: str):
-    wb = openpyxl.load_workbook(path, data_only=False)
-    ws = wb["Sheet1"] if "Sheet1" in wb.sheetnames else wb.active
-
-    # 记录合并单元格（如 L13:M14 树干）
-    merged_spans = {}
-    merged_skip = set()
-    for rng in ws.merged_cells.ranges:
-        merged_spans[(rng.min_row, rng.min_col)] = (
-            rng.max_row - rng.min_row + 1,
-            rng.max_col - rng.min_col + 1,
-        )
-        for r in range(rng.min_row, rng.max_row + 1):
-            for c in range(rng.min_col, rng.max_col + 1):
-                if (r, c) != (rng.min_row, rng.min_col):
-                    merged_skip.add((r, c))
-
-    # 裁剪到有内容/有填充/有合并的行列范围
-    min_r, max_r = ws.max_row, 1
-    min_c, max_c = ws.max_column, 1
-    for r in range(1, ws.max_row + 1):
-        for c in range(1, ws.max_column + 1):
-            cell = ws.cell(r, c)
-            has_fill = bool(cell.fill and cell.fill.fill_type)
-            if cell.value is not None or has_fill or (r, c) in merged_spans or (r, c) in merged_skip:
-                min_r, max_r = min(min_r, r), max(max_r, r)
-                min_c, max_c = min(min_c, c), max(max_c, c)
-
-    cells = []
-    for r in range(min_r, max_r + 1):
-        row_list = []
-        for c in range(min_c, max_c + 1):
-            if (r, c) in merged_skip:
-                continue
-            cell = ws.cell(r, c)
-            rs, cs = merged_spans.get((r, c), (1, 1))
-
-            bg = "#FFFFFF"
-            if cell.fill and cell.fill.fill_type == "solid":
-                fg = cell.fill.start_color
-                if fg.type == "theme" and fg.theme == 9:
-                    bg = "#548235"
-                elif fg.type == "rgb" and isinstance(fg.rgb, str):
-                    bg = f"#{fg.rgb[-6:]}"
-
-            val = cell.value
-            is_rand = isinstance(val, str) and "RANDBETWEEN" in val.upper()
-            row_list.append(
-                {
-                    "r": r,
-                    "c": c,
-                    "bg": bg,
-                    "val": val,
-                    "is_rand": is_rand,
-                    "rs": rs,
-                    "cs": cs,
-                }
-            )
-        cells.append(row_list)
-
-    return cells, min_c, max_c
+import openpyxl
+from pathlib import Path
+from html import escape
+from openpyxl.utils import get_column_letter
 
 
-def sign_icon(num: int) -> str:
-    # 对应 Excel 3Signs 条件格式（1..12 分三段：1-4 红菱形，5-8 黄三角，9-12 绿圆点）
-    if num <= 4:
-        return "♦"
-    if num <= 8:
-        return "▲"
-    return "●"
+def show_christmas_tree():
 
+    st.markdown("""
+    <h2 style="
+        text-align:center;
+        color:#A51F30;
+        font-family:Georgia,serif;
+        margin-top:15px;
+        margin-bottom:25px;
+    ">
+        Christmas and Good Luck
+    </h2>
+    """, unsafe_allow_html=True)
 
-# 第一层级：只显示英文字
-if not st.session_state.entered:
-    if st.button("Christmas and good luck", use_container_width=True):
-        st.session_state.entered = True
-        st.rerun()
+    # Excel文件路径
+    excel_path = Path(__file__).parent / "tree.xlsx"
 
-# 第二层级：同步表格内容与闪烁
-else:
-    c1, c2, c3, c4 = st.columns([1, 1, 1.4, 1.2])
-    with c1:
-        if st.button("返回"):
-            st.session_state.entered = False
-            st.rerun()
-    with c2:
-        blink = st.toggle("闪烁", value=True)
-    with c3:
-        interval = st.slider("间隔(秒)", 0.2, 2.0, 0.6, 0.1)
-    with c4:
-        show_num = st.checkbox("显示数字", value=True)
+    if not excel_path.exists():
+        st.error("未找到 tree.xlsx，请检查项目文件。")
+        return
 
     try:
-        grid, min_c, max_c = load_tree_sheet("tree.xlsx")
-
-        th_style = "border:1px solid #d9d9d9; background:#f5f5f5; color:#333; padding:4px 8px; font-size:12px;"
-        col_headers = "".join(
-            f"<th style='{th_style}'>{openpyxl.utils.get_column_letter(c)}</th>"
-            for c in range(min_c, max_c + 1)
+        # 读取公式计算结果
+        wb_values = openpyxl.load_workbook(
+            excel_path,
+            data_only=True
         )
-        html = [
-            "<div style='overflow-x:auto;'>",
-            "<table style='border-collapse:collapse; margin:8px auto; text-align:center;'>",
-            f"<tr><th style='{th_style}'></th>{col_headers}</tr>",
-        ]
 
-        for row in grid:
-            row_num = row[0]["r"] if row else ""
-            html.append(f"<tr><td style='{th_style}'>{row_num}</td>")
-            for item in row:
-                rs, cs = item["rs"], item["cs"]
-                bg = item["bg"]
-                content = ""
+        # 读取Excel原始格式
+        wb_styles = openpyxl.load_workbook(
+            excel_path,
+            data_only=False
+        )
 
-                if item["is_rand"]:
-                    key = f"cell_{item['r']}_{item['c']}"
-                    if blink or key not in st.session_state:
-                        st.session_state[key] = random.randint(1, 12)
-                    n = st.session_state[key]
-                    icon = sign_icon(n)
-                    content = f"{icon} {n}" if show_num else icon
-                elif item["val"] is not None:
-                    content = str(item["val"])
+        ws = wb_values["Sheet1"]
+        ws_style = wb_styles["Sheet1"]
 
-                td_style = (
-                    f"border:1px solid #d9d9d9; background:{bg}; color:#111; "
-                    f"min-width:{34 * cs}px; height:{28 * rs}px; padding:2px 4px; "
-                    f"font-size:13px; vertical-align:middle;"
+        # Excel主题色映射
+        theme_colors = {
+            0: "000000",
+            1: "FFFFFF",
+            2: "0E2841",
+            3: "E8E8E8",
+            4: "156082",
+            5: "E97132",
+            6: "196B24",
+            7: "0F9ED5",
+            8: "A02B93",
+            9: "4EA72E",
+            10: "467886",
+            11: "96607D",
+        }
+
+        def color_to_hex(color, default="#FFFFFF"):
+
+            if color is None:
+                return default
+
+            if color.type == "rgb":
+                return "#" + color.rgb[-6:]
+
+            if color.type == "theme":
+                return "#" + theme_colors.get(
+                    color.theme,
+                    "FFFFFF"
                 )
-                span_attr = ""
-                if rs > 1:
-                    span_attr += f" rowspan='{rs}'"
-                if cs > 1:
-                    span_attr += f" colspan='{cs}'"
-                html.append(f"<td{span_attr} style='{td_style}'>{content}</td>")
-            html.append("</tr>")
 
-        html.append("</table></div>")
-        st.markdown("".join(html), unsafe_allow_html=True)
+            if color.type == "indexed":
+                indexed = {
+                    0: "#000000",
+                    1: "#FFFFFF",
+                    3: "#00FF00",
+                    4: "#0000FF",
+                    5: "#FFFF00",
+                }
+                return indexed.get(color.indexed, default)
 
-    except FileNotFoundError:
-        st.error("未找到 tree.xlsx")
+            return default
 
-    if blink:
-        time.sleep(interval)
-        st.rerun()
+        # 处理合并单元格
+        merged_skip = set()
+        merged_map = {}
+
+        for merged in ws_style.merged_cells.ranges:
+
+            min_row = merged.min_row
+            max_row = merged.max_row
+            min_col = merged.min_col
+            max_col = merged.max_col
+
+            merged_map[(min_row, min_col)] = (
+                max_row - min_row + 1,
+                max_col - min_col + 1
+            )
+
+            for r in range(min_row, max_row + 1):
+                for c in range(min_col, max_col + 1):
+
+                    if (r, c) != (min_row, min_col):
+                        merged_skip.add((r, c))
+
+        # HTML表格
+        html = """
+        <style>
+
+        .excel-scroll {
+            width:100%;
+            overflow-x:auto;
+            display:flex;
+            justify-content:center;
+            padding:15px 0 25px 0;
+        }
+
+        .excel-original {
+            border-collapse:collapse;
+            table-layout:fixed;
+            background:white;
+            margin:auto;
+        }
+
+        .excel-original td {
+            box-sizing:border-box;
+            padding:0;
+            text-align:center;
+            vertical-align:middle;
+            white-space:nowrap;
+            overflow:hidden;
+        }
+
+        </style>
+
+        <div class="excel-scroll">
+        <table class="excel-original">
+        """
+
+        # 读取Excel原始行列
+        for row in range(1, ws.max_row + 1):
+
+            row_height = (
+                ws_style.row_dimensions[row].height or 15
+            )
+
+            html += (
+                f'<tr style="height:{row_height * 1.333:.1f}px;">'
+            )
+
+            for col in range(1, ws.max_column + 1):
+
+                if (row, col) in merged_skip:
+                    continue
+
+                cell = ws.cell(row, col)
+                style = ws_style.cell(row, col)
+
+                # 单元格内容：使用Excel保存的计算结果
+                value = cell.value
+
+                if value is None:
+                    value = ""
+                else:
+                    value = escape(str(value))
+
+                # 背景颜色
+                if style.fill.fill_type == "solid":
+                    bg = color_to_hex(
+                        style.fill.fgColor
+                    )
+                else:
+                    bg = "#FFFFFF"
+
+                # 字体
+                font_color = color_to_hex(
+                    style.font.color,
+                    "#333333"
+                )
+
+                font_weight = (
+                    "bold" if style.font.bold else "normal"
+                )
+
+                font_style = (
+                    "italic" if style.font.italic else "normal"
+                )
+
+                font_size = style.font.sz or 11
+
+                # 列宽
+                col_letter = get_column_letter(col)
+
+                col_width = (
+                    ws_style.column_dimensions[
+                        col_letter
+                    ].width or 8.43
+                )
+
+                width_px = col_width * 7.2
+
+                # 合并单元格
+                rowspan, colspan = merged_map.get(
+                    (row, col),
+                    (1, 1)
+                )
+
+                # Excel边框
+                def get_border(side):
+
+                    if side.style:
+                        return "1px solid #808080"
+
+                    return "none"
+
+                border_top = get_border(style.border.top)
+                border_bottom = get_border(style.border.bottom)
+                border_left = get_border(style.border.left)
+                border_right = get_border(style.border.right)
+
+                # 对齐方式
+                alignment = style.alignment.horizontal or "center"
+
+                vertical = style.alignment.vertical or "center"
+
+                html += f"""
+                <td
+                    rowspan="{rowspan}"
+                    colspan="{colspan}"
+                    style="
+                        width:{width_px}px;
+                        min-width:{width_px}px;
+                        height:{row_height * 1.333:.1f}px;
+                        background-color:{bg};
+                        color:{font_color};
+                        font-size:{font_size}px;
+                        font-weight:{font_weight};
+                        font-style:{font_style};
+                        text-align:{alignment};
+                        vertical-align:{vertical};
+                        border-top:{border_top};
+                        border-bottom:{border_bottom};
+                        border-left:{border_left};
+                        border-right:{border_right};
+                    "
+                >
+                    {value}
+                </td>
+                """
+
+            html += "</tr>"
+
+        html += """
+        </table>
+        </div>
+        """
+
+        # 显示原始Excel表格
+        total_height = sum(
+            (ws_style.row_dimensions[r].height or 15) * 1.333
+            for r in range(1, ws.max_row + 1)
+        )
+
+        st.components.v1.html(
+            html,
+            height=int(total_height + 75),
+            scrolling=True
+        )
+
+        wb_values.close()
+        wb_styles.close()
+
+    except Exception as e:
+        st.error(f"Excel读取失败：{e}")
